@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>IoT Detection Dashboard</title>
+    <script src="https://cdn.jsdelivr.net/npm/react@18/umd/react.production.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+</head>
+<body class="bg-gray-900 text-white">
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef } = React;
+
+const API_URL = "http://192.168.29.210:8000";
+const WS_URL = "ws://192.168.29.210:8000/ws";
+
+        function Dashboard() {
+            const [stats, setStats] = useState({ total_detections: 0, today: 0, last_24h: 0 });
+            const [detections, setDetections] = useState([]);
+            const [isConnected, setIsConnected] = useState(false);
+            const [lastDetection, setLastDetection] = useState(null);
+            const chartRef = useRef(null);
+            const chartInstance = useRef(null);
+
+            // Fetch stats
+            const fetchStats = async () => {
+                try {
+                    const response = await fetch(`${API_URL}/stats`);
+                    const data = await response.json();
+                    setStats(data);
+                } catch (error) {
+                    console.error('Error fetching stats:', error);
+                }
+            };
+
+            // Fetch detections
+            const fetchDetections = async () => {
+                try {
+                    const response = await fetch(`${API_URL}/detections?limit=10`);
+                    const data = await response.json();
+                    setDetections(data);
+                } catch (error) {
+                    console.error('Error fetching detections:', error);
+                }
+            };
+
+            // Fetch analytics
+            const fetchAnalytics = async () => {
+                try {
+                    const response = await fetch(`${API_URL}/analytics/hourly?hours=12`);
+                    const data = await response.json();
+                    
+                    if (chartInstance.current) {
+                        chartInstance.current.destroy();
+                    }
+
+                    const ctx = chartRef.current.getContext('2d');
+                    chartInstance.current = new Chart(ctx, {
+                        type: 'line',
+                        data: {
+                            labels: data.labels.map(l => new Date(l).toLocaleTimeString('en-US', { hour: '2-digit' })),
+                            datasets: [{
+                                label: 'Detections per Hour',
+                                data: data.data,
+                                borderColor: '#3b82f6',
+                                backgroundColor: 'rgba(59, 130, 246, 0.1)',
+                                tension: 0.4,
+                                fill: true
+                            }]
+                        },
+                        options: {
+                            responsive: true,
+                            maintainAspectRatio: false,
+                            plugins: {
+                                legend: { labels: { color: '#fff' } }
+                            },
+                            scales: {
+                                y: { 
+                                    beginAtZero: true,
+                                    ticks: { color: '#fff' },
+                                    grid: { color: 'rgba(255,255,255,0.1)' }
+                                },
+                                x: { 
+                                    ticks: { color: '#fff' },
+                                    grid: { color: 'rgba(255,255,255,0.1)' }
+                                }
+                            }
+                        }
+                    });
+                } catch (error) {
+                    console.error('Error fetching analytics:', error);
+                }
+            };
+
+            // WebSocket connection
+            useEffect(() => {
+                const ws = new WebSocket(WS_URL);
+
+                ws.onopen = () => {
+                    console.log('WebSocket connected');
+                    setIsConnected(true);
+                };
+
+                ws.onmessage = (event) => {
+                    const message = JSON.parse(event.data);
+                    if (message.type === 'new_detection') {
+                        setLastDetection(message.data);
+                        fetchStats();
+                        fetchDetections();
+                        fetchAnalytics();
+                        
+                        // Show notification
+                        if (Notification.permission === 'granted') {
+                            new Notification('New Detection!', {
+                                body: `Object detected at ${new Date().toLocaleTimeString()}`,
+                                icon: '🎯'
+                            });
+                        }
+                    }
+                };
+
+                ws.onclose = () => {
+                    console.log('WebSocket disconnected');
+                    setIsConnected(false);
+                };
+
+                return () => ws.close();
+            }, []);
+
+            // Initial data fetch
+            useEffect(() => {
+                fetchStats();
+                fetchDetections();
+                fetchAnalytics();
+
+                // Request notification permission
+                if (Notification.permission === 'default') {
+                    Notification.requestPermission();
+                }
+
+                // Refresh data every 30 seconds
+                const interval = setInterval(() => {
+                    fetchStats();
+                    fetchDetections();
+                    fetchAnalytics();
+                }, 30000);
+
+                return () => clearInterval(interval);
+            }, []);
+
+            return (
+                <div className="min-h-screen p-6">
+                    {/* Header */}
+                    <div className="mb-8">
+                        <div className="flex justify-between items-center">
+                            <div>
+                                <h1 className="text-4xl font-bold mb-2">
+                                    <i className="fas fa-microchip mr-3 text-blue-500"></i>
+                                    IoT Detection System
+                                </h1>
+                                <p className="text-gray-400">Real-time object detection monitoring</p>
+                            </div>
+                            <div className="flex items-center space-x-4">
+                                <span className={`flex items-center px-4 py-2 rounded-full ${isConnected ? 'bg-green-500/20 text-green-400' : 'bg-red-500/20 text-red-400'}`}>
+                                    <span className={`w-2 h-2 rounded-full mr-2 ${isConnected ? 'bg-green-400' : 'bg-red-400'} animate-pulse`}></span>
+                                    {isConnected ? 'Connected' : 'Disconnected'}
+                                </span>
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* Stats Cards */}
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
+                        <div className="bg-gradient-to-br from-blue-500/20 to-blue-600/20 p-6 rounded-xl border border-blue-500/30">
+                            <div className="flex justify-between items-start">
+                                <div>
+                                    <p className="text-gray-400 text-sm mb-1">Total Detections</p>
+                                    <h3 className="text-3xl font-bold">{stats.total_detections}</h3>
+                                </div>
+                                <i className="fas fa-chart-line text-3xl text-blue-400"></i>
+                            </div>
+                        </div>
+
+                        <div className="bg-gradient-to-br from-purple-500/20 to-purple-600/20 p-6 rounded-xl border border-purple-500/30">
+                            <div className="flex justify-between items-start">
+                                <div>
+                                    <p className="text-gray-400 text-sm mb-1">Today</p>
+                                    <h3 className="text-3xl font-bold">{stats.today}</h3>
+                                </div>
+                                <i className="fas fa-calendar-day text-3xl text-purple-400"></i>
+                            </div>
+                        </div>
+
+                        <div className="bg-gradient-to-br from-green-500/20 to-green-600/20 p-6 rounded-xl border border-green-500/30">
+                            <div className="flex justify-between items-start">
+                                <div>
+                                    <p className="text-gray-400 text-sm mb-1">Last 24 Hours</p>
+                                    <h3 className="text-3xl font-bold">{stats.last_24h}</h3>
+                                </div>
+                                <i className="fas fa-clock text-3xl text-green-400"></i>
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* Chart */}
+                    <div className="bg-gray-800 p-6 rounded-xl border border-gray-700 mb-8">
+                        <h2 className="text-xl font-bold mb-4">
+                            <i className="fas fa-chart-area mr-2 text-blue-400"></i>
+                            Detection Analytics
+                        </h2>
+                        <div className="h-64">
+                            <canvas ref={chartRef}></canvas>
+                        </div>
+                    </div>
+
+                    {/* Recent Detections */}
+                    <div className="bg-gray-800 p-6 rounded-xl border border-gray-700">
+                        <h2 className="text-xl font-bold mb-4">
+                            <i className="fas fa-history mr-2 text-purple-400"></i>
+                            Recent Detections
+                        </h2>
+                        <div className="space-y-3">
+                            {detections.length === 0 ? (
+                                <p className="text-gray-500 text-center py-8">No detections yet</p>
+                            ) : (
+                                detections.map((detection, index) => (
+                                    <div 
+                                        key={detection.id} 
+                                        className="flex justify-between items-center p-4 bg-gray-700/50 rounded-lg hover:bg-gray-700 transition-colors"
+                                    >
+                                        <div className="flex items-center space-x-4">
+                                            <div className="w-10 h-10 bg-blue-500/20 rounded-full flex items-center justify-center">
+                                                <i className="fas fa-cube text-blue-400"></i>
+                                            </div>
+                                            <div>
+                                                <p className="font-semibold">Detection #{detection.id}</p>
+                                                <p className="text-sm text-gray-400">Device: {detection.device_id}</p>
+                                            </div>
+                                        </div>
+                                        <div className="text-right">
+                                            <p className="text-sm text-gray-400">
+                                                {new Date(detection.timestamp).toLocaleString()}
+                                            </p>
+                                        </div>
+                                    </div>
+                                ))
+                            )}
+                        </div>
+                    </div>
+
+                    {/* Last Detection Alert */}
+                    {lastDetection && (
+                        <div className="fixed bottom-6 right-6 bg-green-500 text-white p-4 rounded-lg shadow-lg animate-bounce">
+                            <p className="font-bold">🎯 New Detection!</p>
+                            <p className="text-sm">{new Date(lastDetection.timestamp).toLocaleTimeString()}</p>
+                        </div>
+                    )}
+                </div>
+            );
+        }
+
+        ReactDOM.render(<Dashboard />, document.getElementById('root'));
+    </script>
+</body>
+</html>
